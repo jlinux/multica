@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/channelaccess"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -32,6 +33,10 @@ func (h *Handler) InvokeAgentPluginHook(w http.ResponseWriter, r *http.Request) 
 	}
 	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if task.OriginatorSource.String == channelaccess.WecomGuestSource {
+		writeError(w, http.StatusForbidden, "workspace plugins are unavailable to WeCom guests")
 		return
 	}
 

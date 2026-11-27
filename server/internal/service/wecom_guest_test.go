@@ -150,7 +150,22 @@ func TestWecomGuestTaskAuthorization(t *testing.T) {
 	if err := svc.ValidateWecomGuestTask(ctx, task); err != nil {
 		t.Fatal("unchanged ENV takeover invalidated task:", err)
 	}
+	fx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', runtime_id=$2, dispatched_at=now() WHERE id=$1", retry.ID, runtime)
+	dispatched, err := svc.Queries.GetAgentTask(ctx, retry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	savePolicy(false, uuid.NewString())
+	if _, err := svc.StartTask(ctx, retry.ID); !errors.Is(err, ErrWecomGuestAccess) {
+		t.Fatalf("legacy start after revocation: %v", err)
+	}
+	if _, err := svc.StartTaskForClaim(ctx, db.LockAgentTaskStartClaimParams{ID: retry.ID, RuntimeID: dispatched.RuntimeID, DispatchedAt: dispatched.DispatchedAt}); !errors.Is(err, ErrWecomGuestAccess) {
+		t.Fatalf("claim-aware start after revocation: %v", err)
+	}
+	if stayed, err := svc.Queries.GetAgentTask(ctx, retry.ID); err != nil || stayed.Status != "dispatched" {
+		t.Fatalf("denied start changed task status: %s (%v)", stayed.Status, err)
+	}
+
 	if svc.ValidateWecomGuestTask(ctx, task) == nil {
 		t.Fatal("persisted disable allowed existing task")
 	}

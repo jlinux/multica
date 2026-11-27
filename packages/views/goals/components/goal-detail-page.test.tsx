@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
 
 // useQueries returns one result per query, in the order the page asks:
 // goal, milestones, issues, all goals.
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQueries: () => [
     { data: mocks.goal ?? undefined, isPending: mocks.isPending, isError: mocks.isError },
     { data: mocks.milestones, isPending: false, isError: false },

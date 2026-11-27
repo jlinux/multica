@@ -18,7 +18,7 @@ WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL;
 -- unfiltered board and each narrowing the user applies, rather than growing a
 -- family of near-identical statements.
 SELECT * FROM goal
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND NOT (id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[])))
   AND deleted_at IS NULL
   AND (sqlc.narg('level')::smallint IS NULL OR level = sqlc.narg('level'))
   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
@@ -40,7 +40,7 @@ WHERE workspace_id = $1 AND id = ANY(sqlc.arg('ids')::uuid[]) AND deleted_at IS 
 -- about every upper-tier goal on screen at once.
 SELECT parent_goal_id, COUNT(*) AS child_count
 FROM goal
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND NOT (id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[])))
   AND deleted_at IS NULL
   AND parent_goal_id = ANY(sqlc.arg('parent_ids')::uuid[])
 GROUP BY parent_goal_id;
@@ -141,14 +141,14 @@ SELECT i.id, i.number, i.title, i.status, i.priority,
        i.assignee_type, i.assignee_id, gi.linked_at
 FROM goal_issue gi
 JOIN issue i ON i.id = gi.issue_id
-WHERE gi.goal_id = $1 AND gi.workspace_id = $2
+WHERE gi.goal_id = $1 AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE(sqlc.arg('hidden_project_ids')::uuid[], '{}'::uuid[]))) AND gi.workspace_id = $2
 ORDER BY gi.linked_at;
 
 -- name: ListGoalsForIssue :many
 -- "Which goals does this issue serve?", asked on every issue detail render.
 SELECT g.* FROM goal g
 JOIN goal_issue gi ON gi.goal_id = g.id
-WHERE gi.issue_id = $1 AND gi.workspace_id = $2 AND g.deleted_at IS NULL
+WHERE gi.issue_id = $1 AND NOT (g.id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[]))) AND gi.workspace_id = $2 AND g.deleted_at IS NULL
 ORDER BY g.level, g.created_at;
 
 -- name: GetWorkspaceGoalMetrics :one
@@ -165,7 +165,7 @@ ORDER BY g.level, g.created_at;
 -- Everything is counted over the whole workspace and, optionally, one cycle.
 WITH scoped_goals AS (
     SELECT g.* FROM goal g
-    WHERE g.workspace_id = $1
+    WHERE g.workspace_id = $1 AND NOT (g.id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[])))
       AND g.deleted_at IS NULL
       AND g.status <> 'archived'
       AND (sqlc.narg('cycle')::text IS NULL OR g.cycle = sqlc.narg('cycle'))
@@ -231,13 +231,14 @@ WITH RECURSIVE goal_tree AS (
     UNION
     SELECT child.id FROM goal child
     JOIN goal_tree parent ON child.parent_goal_id = parent.id
-    WHERE child.workspace_id = $2 AND child.deleted_at IS NULL
+    WHERE child.workspace_id = $2 AND NOT (child.id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[]))) AND child.deleted_at IS NULL
 ),
 tree_issues AS (
     SELECT DISTINCT gi.issue_id
     FROM goal_issue gi
     JOIN goal_tree gt ON gt.id = gi.goal_id
-    WHERE gi.workspace_id = $2
+    JOIN issue i ON i.id = gi.issue_id AND i.workspace_id = gi.workspace_id
+    WHERE gi.workspace_id = $2 AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE(sqlc.arg('hidden_project_ids')::uuid[], '{}'::uuid[])))
 )
 SELECT
     COALESCE(SUM(tu.input_tokens), 0)::bigint AS total_input_tokens,
@@ -267,13 +268,14 @@ WITH RECURSIVE goal_tree AS (
     UNION
     SELECT child.id FROM goal child
     JOIN goal_tree parent ON child.parent_goal_id = parent.id
-    WHERE child.workspace_id = $2 AND child.deleted_at IS NULL
+    WHERE child.workspace_id = $2 AND NOT (child.id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[]))) AND child.deleted_at IS NULL
 ),
 tree_issues AS (
     SELECT DISTINCT gi.issue_id
     FROM goal_issue gi
     JOIN goal_tree gt ON gt.id = gi.goal_id
-    WHERE gi.workspace_id = $2
+    JOIN issue i ON i.id = gi.issue_id AND i.workspace_id = gi.workspace_id
+    WHERE gi.workspace_id = $2 AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE(sqlc.arg('hidden_project_ids')::uuid[], '{}'::uuid[])))
 )
 SELECT
     tu.provider,

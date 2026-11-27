@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/channelaccess"
 	"net/http"
 	"strings"
 
@@ -66,6 +67,10 @@ type approvePluginMCPToolsRequest struct {
 
 // ApprovePluginMCPTools — PUT /api/workspaces/{id}/plugins/{installationId}/mcp/{hookKey}/tools
 func (h *Handler) ApprovePluginMCPTools(w http.ResponseWriter, r *http.Request) {
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		return
+	}
 	installation, ok := h.pluginInstallationFromURL(w, r)
 	if !ok {
 		return
@@ -131,8 +136,12 @@ func (h *Handler) ResolvePluginMCPCredential(w http.ResponseWriter, r *http.Requ
 	if !h.requirePluginsV1(w, r) {
 		return
 	}
-	_, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "id"))
+	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if task.OriginatorSource.String == channelaccess.WecomGuestSource {
+		writeError(w, http.StatusForbidden, "workspace plugins are unavailable to WeCom guests")
 		return
 	}
 

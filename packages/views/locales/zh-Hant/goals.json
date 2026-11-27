@@ -1,0 +1,202 @@
+{
+  "badge": {
+    "retro": "事後補錄",
+    "continues": "延續前序目標"
+  },
+  "chain": {
+    "clear": "取消高亮",
+    "focus": "高亮這條承接鏈",
+    "open": "開啟目標"
+  },
+  "cost": {
+    "by_provider": "按執行的東西拆分",
+    "heading": "這個目標花了多少",
+    "hint": "由交付它的那些執行推匯出來 —— 這裡沒有任何一項是手工錄入的",
+    "issues": "關聯 任務",
+    "no_spend": "還沒有 AI 代理 在這上面跑過",
+    "rolled_up_other": "彙總自 {{count}} 個目標",
+    "runs": "AI 代理 執行",
+    "spend": "花費",
+    "uncosted_hint": "單獨列出而不是當作免費 —— 花費未知不等於花費很低",
+    "uncosted_other": "另有 {{count}} 個 token 供應商未計價"
+  },
+  "detail": {
+    "achieved_on": "已達成",
+    "actual": "實際",
+    "add_milestone": "新增里程碑",
+    "adoption_agent": "由 AI 代理 核查並給出證據",
+    "adoption_analytics": "由你自己埋點的事件閾值判定",
+    "adoption_verifier": "由指定的人確認",
+    "aligns_to": "承接",
+    "assignee_agent": "AI 代理",
+    "back": "目標",
+    "continues": "延續",
+    "cycle": "週期",
+    "delayed": "已逾期",
+    "due": "截止",
+    "issues": "承擔交付的工作",
+    "issues_hint": "接縫以下:可以指派給人或 AI 代理",
+    "mark_achieved": "標記為已達成",
+    "mark_achieved_hint": "以今天作為實際達成日期",
+    "milestones": "里程碑",
+    "milestones_hint": "上線 → 首次真實使用 → 持續使用",
+    "no_alignment": "獨立目標",
+    "no_issues": "還沒有關聯 任務",
+    "no_milestones": "還沒有里程碑",
+    "no_milestones_hint": "先給這個目標定一個上線時間。上線之後,系統會接著問有沒有人用。",
+    "not_found": "該目標不存在,或不屬於這個工作區",
+    "owner": "負責人",
+    "planned": "計劃",
+    "proposal_pending_other": "{{count}} 條 AI 代理 提議等你裁決",
+    "seam_body": "方向、產品目標、階段目標都是規劃單元:它們不進任務佇列,也不出現在\"我的任務\"裡。AI 代理 能接手的是下方關聯的 任務。",
+    "seam_title": "此目標不能指派給 AI 代理",
+    "send_for_acceptance": "交付驗收",
+    "send_for_acceptance_hint": "交給判定它是否真的被使用的那個人或那條檢查",
+    "unassigned": "未指派",
+    "verifier": "驗收人"
+  },
+  "empty": {
+    "title": "還沒有目標",
+    "description": "目標用來說明這一階段要交付什麼。設好之後,系統會一直追問下去:上線了嗎?有人用了嗎?還在用嗎?",
+    "action": "建立第一個目標",
+    "footnote": "現在只有一層。等目標多起來、跨了幾個專案,可以再加一層把它們歸攏。"
+  },
+  "error": {
+    "title": "目標載入失敗",
+    "retry": "重試"
+  },
+  "form": {
+    "adoption": "採用如何判定",
+    "cancel": "取消",
+    "create_goal": "新建目標",
+    "create_goal_submit": "建立目標",
+    "create_milestone": "新增里程碑",
+    "create_milestone_submit": "新增",
+    "cycle": "週期",
+    "cycle_placeholder": "2026 下半年",
+    "description": "描述",
+    "due": "截止日期",
+    "kind": "型別",
+    "milestone_title_placeholder": "什麼事會成立?",
+    "milestone_type": "階段",
+    "nth": "第幾次使用",
+    "orphan_reason": "為什麼獨立",
+    "orphan_reason_placeholder": "一句話就夠",
+    "parent": "承接",
+    "parent_none": "不承接 —— 這是獨立目標",
+    "planned_date": "計劃日期",
+    "project": "產品",
+    "project_none": "選擇產品",
+    "required": "必填",
+    "reschedule": "改期",
+    "reschedule_hint": "最初計劃的日期會保留在里程碑上,達成率按它計算。",
+    "reschedule_reason": "原因",
+    "reschedule_reason_placeholder": "會留檔;不用於追責",
+    "reschedule_submit": "確認改期",
+    "saving": "儲存中...",
+    "tier": "層級",
+    "title": "標題",
+    "title_placeholder": "這個目標要交付什麼?",
+    "value_statement": "這次交付的價值",
+    "value_statement_placeholder": "用使用者的語言寫",
+    "verifier_label": "由誰確認",
+    "verifier_label_placeholder": "姓名或團隊"
+  },
+  "issue_panel": {
+    "heading": "目標",
+    "hint": "這項工作在交付什麼",
+    "none": "未關聯目標",
+    "pending_other": "{{count}} 條來自這項工作的里程碑提議"
+  },
+  "kind": {
+    "base": "基礎產品",
+    "brk": "突破創新"
+  },
+  "milestone": {
+    "launch": "上線",
+    "first_use": "首次真實使用",
+    "nth_use": "持續使用",
+    "progress": "已達成 {{done}} / 3"
+  },
+  "orphan": {
+    "section": "獨立目標",
+    "hint": "這是有意為之,不是疏漏:臨時性的工作,不該硬掛到某個大方向上",
+    "badge": "獨立"
+  },
+  "page": {
+    "title": "目標",
+    "subtitle": "方向、產品目標,以及這個階段要交付什麼",
+    "new_goal": "新建目標",
+    "loading": "正在載入目標"
+  },
+  "proposal": {
+    "accept": "確認",
+    "accepting": "確認中...",
+    "conflict": "已經有人裁決過這一條了",
+    "decided_accepted": "已確認",
+    "decided_rejected": "已駁回",
+    "decided_superseded": "已被更新的提議取代",
+    "evidence": "依據",
+    "heading": "AI 代理 提議",
+    "human_only": "AI 代理 不能確認自己的提議,必須由人裁決。",
+    "none": "還沒有提議",
+    "note_placeholder": "補充說明(可選)",
+    "open_issue": "來自這個 任務",
+    "open_run": "開啟對應的執行記錄",
+    "proposed_by": "由 AI 代理 提出",
+    "proposes_achieved": "提議這條已經達成",
+    "proposes_pending": "提議這條可以進入驗收",
+    "reject": "駁回"
+  },
+  "stats": {
+    "adopted": "已有人用",
+    "adopted_hint": "佔已上線目標的比例",
+    "aggregate_note": "按團隊與週期聚合。不提供按人下鑽,也沒有可以開啟它的開關。",
+    "alignment": "已被承接",
+    "launched": "已上線",
+    "on_time": "按期達成",
+    "on_time_hint": "按最初計劃的日期衡量,改期不能把滑期洗成達成",
+    "overdue": "已逾期",
+    "retro": "事後補錄"
+  },
+  "status": {
+    "not_started": "未開始",
+    "in_progress": "進行中",
+    "at_risk": "有風險",
+    "done": "已完成",
+    "archived": "已歸檔"
+  },
+  "tier": {
+    "direction": "方向",
+    "direction_hint": "1–3 年",
+    "product": "產品目標",
+    "product_hint": "半年–1 年",
+    "cycle": "階段目標",
+    "cycle_hint": "2 周–3 個月",
+    "aligns_to": "承接",
+    "count_other": "{{count}} 個目標"
+  },
+  "timeline": {
+    "empty_description": "目標有了里程碑之後就會出現在這裡。先給每個目標定一個上線時間,之後再談被使用。",
+    "empty_title": "路線圖上還沒有內容",
+    "gap_days_other": "{{count}} 天",
+    "legend_first_use": "首次真實使用",
+    "legend_launch": "上線",
+    "legend_moved": "最初計劃的日期",
+    "legend_nth_use": "持續使用",
+    "legend_unused": "已上線,但沒人用",
+    "moved_from": "原定 {{date}}",
+    "moved_times_other": "改期 {{count}} 次",
+    "no_product": "未關聯產品",
+    "subtitle": "按產品鋪開的里程碑。這張圖要看的是標記之間的距離,不是長度。",
+    "today": "今天",
+    "unused_days_other": "上線 {{count}} 天,仍無人使用"
+  },
+  "view": {
+    "panorama": "全景",
+    "timeline": "時間線"
+  },
+  "warning": {
+    "unpicked": "還沒有下層目標承接"
+  }
+}

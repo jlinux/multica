@@ -27,7 +27,7 @@ ORDER BY planned_date, type;
 -- window is on planned_date rather than actual_date so an unfinished milestone
 -- still occupies its slot on the chart instead of disappearing until it lands.
 SELECT * FROM milestone
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND NOT (goal_id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[])))
   AND deleted_at IS NULL
   -- Filtered on the date the chart actually draws: once a milestone has
   -- landed, the mark sits on its actual date. Filtering on the plan alone
@@ -173,7 +173,7 @@ RETURNING *;
 -- not work anyone can still do.
 SELECT p.* FROM milestone_proposal p
 JOIN milestone m ON m.id = p.milestone_id AND m.deleted_at IS NULL
-WHERE p.workspace_id = $1 AND p.state = 'pending'
+WHERE p.workspace_id = $1 AND NOT (m.goal_id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[]))) AND p.state = 'pending'
 ORDER BY p.created_at DESC;
 
 -- name: ListMilestoneProposals :many
@@ -185,3 +185,7 @@ ORDER BY created_at DESC;
 
 -- name: DeleteMilestoneProposalsForMilestone :exec
 DELETE FROM milestone_proposal WHERE milestone_id = $1 AND workspace_id = $2;
+
+-- name: GetMilestoneProposalInWorkspace :one
+SELECT p.* FROM milestone_proposal p JOIN milestone m ON m.id=p.milestone_id AND m.deleted_at IS NULL
+WHERE p.id=$1 AND p.workspace_id=$2 AND m.workspace_id=p.workspace_id AND NOT (m.goal_id = ANY(COALESCE(sqlc.arg('hidden_goal_ids')::uuid[], '{}'::uuid[])));

@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -50,12 +51,15 @@ func ValidateWecomActor(ctx context.Context, q WecomActorQueries, s *WecomGuest)
 	// The effective policy grants access explicitly. The sponsor is the
 	// execution identity, not the administrator configuring that grant; retain
 	// ownership and workspace membership without elevating their workspace role.
-	_, err = q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: workspaceID, UserID: sponsorID})
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: workspaceID, UserID: sponsorID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return denied("WeCom guest actor no longer exists")
 	}
 	if err != nil {
 		return err
+	}
+	if projectaccess.IsGuestRole(member.Role) {
+		return denied("workspace guests cannot sponsor WeCom access")
 	}
 	return nil
 }

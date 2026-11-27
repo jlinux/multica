@@ -117,7 +117,7 @@ export function WecomGuestAccessDialog({ wsId, installationId, onClose }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent className="flex max-h-[calc(100%-2rem)] flex-col overflow-hidden sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{t(($) => $.wecom.guest_access.title)}</DialogTitle>
           <DialogDescription>{t(($) => $.wecom.guest_access.description)}</DialogDescription>

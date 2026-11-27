@@ -213,8 +213,9 @@ func newFeishuFactory(deps FeishuChannelDeps) channel.Factory {
 		// cfg.Raw is the per-installation config blob (the channel_installation
 		// .config JSONB): app_id, encrypted app_secret, tenant_key, region, ….
 		// We build a credentials-only Installation from it; the workspace /
-		// agent identity is resolved per message by the Router, not needed here.
+		// agent identity is resolved per message by the Router; ID also scopes receipt verification.
 		inst, err := installationFromRow(db.ChannelInstallation{
+			ID:          cfg.ID,
 			ChannelType: channelTypeFeishu,
 			Config:      cfg.Raw,
 		})
@@ -316,10 +317,8 @@ var _ engine.LeaseStore = (*channelInstallationStore)(nil)
 
 // rowFingerprint condenses the credential-bearing config of a
 // channel_installation row into an opaque string. Any change to the platform
-// connection config flips the fingerprint and the Supervisor restarts the
-// connection. WeCom guest_access is read fresh for authorization and must not
-// restart the connection when edited. The config carries secret ciphertext,
-// never plaintext.
+// connection config restarts the Supervisor. WeCom guest policy and Feishu
+// receipt evidence are read independently of transport credentials.
 func rowFingerprint(row db.ChannelInstallation) string {
 	config := row.Config
 	if row.ChannelType == "wecom" && json.Valid(config) {
@@ -338,6 +337,14 @@ func rowFingerprint(row db.ChannelInstallation) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte(row.ChannelType))
 	_, _ = h.Write([]byte{0})
+	// Receipt evidence must not rotate an otherwise healthy connection.
+	if row.ChannelType == channelTypeFeishu {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(config, &fields) == nil {
+			delete(fields, "first_message_received_at")
+			config, _ = json.Marshal(fields)
+		}
+	}
 	_, _ = h.Write(config)
 	return hex.EncodeToString(h.Sum(nil))
 }

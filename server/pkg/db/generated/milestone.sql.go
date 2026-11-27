@@ -438,6 +438,42 @@ func (q *Queries) GetMilestoneInWorkspace(ctx context.Context, arg GetMilestoneI
 	return i, err
 }
 
+const getMilestoneProposalInWorkspace = `-- name: GetMilestoneProposalInWorkspace :one
+SELECT p.id, p.workspace_id, p.milestone_id, p.proposed_status, p.proposed_actual_date, p.evidence, p.evidence_refs, p.proposed_by_type, p.proposed_by_id, p.source_task_id, p.source_issue_id, p.state, p.decided_by_type, p.decided_by_id, p.decided_at, p.decide_note, p.created_at FROM milestone_proposal p JOIN milestone m ON m.id=p.milestone_id AND m.deleted_at IS NULL
+WHERE p.id=$1 AND p.workspace_id=$2 AND m.workspace_id=p.workspace_id AND NOT (m.goal_id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
+`
+
+type GetMilestoneProposalInWorkspaceParams struct {
+	ID            pgtype.UUID   `json:"id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
+}
+
+func (q *Queries) GetMilestoneProposalInWorkspace(ctx context.Context, arg GetMilestoneProposalInWorkspaceParams) (MilestoneProposal, error) {
+	row := q.db.QueryRow(ctx, getMilestoneProposalInWorkspace, arg.ID, arg.WorkspaceID, arg.HiddenGoalIds)
+	var i MilestoneProposal
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.MilestoneID,
+		&i.ProposedStatus,
+		&i.ProposedActualDate,
+		&i.Evidence,
+		&i.EvidenceRefs,
+		&i.ProposedByType,
+		&i.ProposedByID,
+		&i.SourceTaskID,
+		&i.SourceIssueID,
+		&i.State,
+		&i.DecidedByType,
+		&i.DecidedByID,
+		&i.DecidedAt,
+		&i.DecideNote,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listMilestoneDateChanges = `-- name: ListMilestoneDateChanges :many
 SELECT id, workspace_id, milestone_id, from_date, to_date, reason, changed_by_type, changed_by_id, created_at FROM milestone_date_change
 WHERE milestone_id = $1 AND workspace_id = $2
@@ -641,28 +677,34 @@ func (q *Queries) ListMilestonesForGoal(ctx context.Context, arg ListMilestonesF
 
 const listMilestonesForTimeline = `-- name: ListMilestonesForTimeline :many
 SELECT id, workspace_id, goal_id, type, n, title, value_statement, original_planned_date, planned_date, actual_date, status, is_delayed, adoption_check, adoption_config, verifier_type, verifier_id, verifier_label, accepted_by_type, accepted_by_id, accept_note, accepted_at, is_retro, created_by_type, created_by_id, created_at, updated_at, deleted_at FROM milestone
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND NOT (goal_id = ANY(COALESCE($2::uuid[], '{}'::uuid[])))
   AND deleted_at IS NULL
   -- Filtered on the date the chart actually draws: once a milestone has
   -- landed, the mark sits on its actual date. Filtering on the plan alone
   -- dropped a launch planned for 30 June and shipped on 2 July out of a
   -- window starting 1 July, even though the mark belonged inside it.
-  AND COALESCE(actual_date, planned_date) >= $2
-  AND COALESCE(actual_date, planned_date) <= $3
+  AND COALESCE(actual_date, planned_date) >= $3
+  AND COALESCE(actual_date, planned_date) <= $4
 ORDER BY COALESCE(actual_date, planned_date)
 `
 
 type ListMilestonesForTimelineParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	FromDate    pgtype.Date `json:"from_date"`
-	ToDate      pgtype.Date `json:"to_date"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
+	FromDate      pgtype.Date   `json:"from_date"`
+	ToDate        pgtype.Date   `json:"to_date"`
 }
 
 // The roadmap read: one workspace, one date window, every goal at once. The
 // window is on planned_date rather than actual_date so an unfinished milestone
 // still occupies its slot on the chart instead of disappearing until it lands.
 func (q *Queries) ListMilestonesForTimeline(ctx context.Context, arg ListMilestonesForTimelineParams) ([]Milestone, error) {
-	rows, err := q.db.Query(ctx, listMilestonesForTimeline, arg.WorkspaceID, arg.FromDate, arg.ToDate)
+	rows, err := q.db.Query(ctx, listMilestonesForTimeline,
+		arg.WorkspaceID,
+		arg.HiddenGoalIds,
+		arg.FromDate,
+		arg.ToDate,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -777,9 +819,14 @@ func (q *Queries) ListOverdueMilestones(ctx context.Context, arg ListOverdueMile
 const listPendingMilestoneProposals = `-- name: ListPendingMilestoneProposals :many
 SELECT p.id, p.workspace_id, p.milestone_id, p.proposed_status, p.proposed_actual_date, p.evidence, p.evidence_refs, p.proposed_by_type, p.proposed_by_id, p.source_task_id, p.source_issue_id, p.state, p.decided_by_type, p.decided_by_id, p.decided_at, p.decide_note, p.created_at FROM milestone_proposal p
 JOIN milestone m ON m.id = p.milestone_id AND m.deleted_at IS NULL
-WHERE p.workspace_id = $1 AND p.state = 'pending'
+WHERE p.workspace_id = $1 AND NOT (m.goal_id = ANY(COALESCE($2::uuid[], '{}'::uuid[]))) AND p.state = 'pending'
 ORDER BY p.created_at DESC
 `
+
+type ListPendingMilestoneProposalsParams struct {
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
+}
 
 // Workspace-wide queue behind the inbox badge.
 //
@@ -788,8 +835,8 @@ ORDER BY p.created_at DESC
 // queue kept offering Accept on claims whose milestone no longer exists — a
 // button that could only ever fail. The rows stay in the table; they are just
 // not work anyone can still do.
-func (q *Queries) ListPendingMilestoneProposals(ctx context.Context, workspaceID pgtype.UUID) ([]MilestoneProposal, error) {
-	rows, err := q.db.Query(ctx, listPendingMilestoneProposals, workspaceID)
+func (q *Queries) ListPendingMilestoneProposals(ctx context.Context, arg ListPendingMilestoneProposalsParams) ([]MilestoneProposal, error) {
+	rows, err := q.db.Query(ctx, listPendingMilestoneProposals, arg.WorkspaceID, arg.HiddenGoalIds)
 	if err != nil {
 		return nil, err
 	}

@@ -326,6 +326,14 @@ func (h *Handler) loadMilestone(w http.ResponseWriter, r *http.Request) (db.Mile
 		}
 		return db.Milestone{}, wsUUID, false
 	}
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return db.Milestone{}, wsUUID, false
+	}
+	if !access.visible(m.GoalID) {
+		writeError(w, 404, "milestone not found")
+		return db.Milestone{}, wsUUID, false
+	}
 	return m, wsUUID, true
 }
 
@@ -365,7 +373,11 @@ func (h *Handler) ListMilestonesTimeline(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "to must not be before from")
 		return
 	}
-	milestones, err := h.Queries.ListMilestonesForTimeline(r.Context(), db.ListMilestonesForTimelineParams{
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	milestones, err := h.Queries.ListMilestonesForTimeline(r.Context(), db.ListMilestonesForTimelineParams{HiddenGoalIds: access.goals,
 		WorkspaceID: wsUUID, FromDate: from, ToDate: to,
 	})
 	if err != nil {
@@ -671,6 +683,15 @@ func (h *Handler) CreateMilestoneRelease(w http.ResponseWriter, r *http.Request)
 		if !ok {
 			return
 		}
+		visible, err := h.releaseVisible(r, wsUUID, id, *req.PullRequestSource)
+		if err != nil {
+			writeError(w, 500, "failed to resolve pull request")
+			return
+		}
+		if !visible {
+			writeError(w, 400, "pull request not found")
+			return
+		}
 		prID = id
 		prSource = pgtype.Text{String: *req.PullRequestSource, Valid: true}
 	}
@@ -762,9 +783,16 @@ func (h *Handler) ListMilestoneReleases(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to list releases")
 		return
 	}
-	out := make([]map[string]any, len(releases))
-	for i, rel := range releases {
-		out[i] = releaseToResponse(rel)
+	out := make([]map[string]any, 0, len(releases))
+	for _, rel := range releases {
+		visible, err := h.releaseVisible(r, wsUUID, rel.PullRequestID, rel.PullRequestSource.String)
+		if err != nil {
+			writeError(w, 500, "failed to resolve release access")
+			return
+		}
+		if visible {
+			out = append(out, releaseToResponse(rel))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"releases": out, "total": len(out)})
 }
@@ -853,6 +881,9 @@ func (h *Handler) CreateMilestoneProposal(w http.ResponseWriter, r *http.Request
 	if req.SourceTaskID != nil && *req.SourceTaskID != "" {
 		id, ok := parseUUIDOrBadRequest(w, *req.SourceTaskID, "source_task_id")
 		if !ok {
+			return
+		}
+		if !h.requireProposalSourceTask(w, r, wsUUID, id) {
 			return
 		}
 		sourceTaskID = id
@@ -948,11 +979,7 @@ func (h *Handler) ListMilestoneProposals(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to list proposals")
 		return
 	}
-	out := make([]map[string]any, len(proposals))
-	for i, p := range proposals {
-		out[i] = proposalToResponse(p)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"proposals": out, "total": len(out)})
+	h.writeVisibleProposals(w, r, wsUUID, proposals)
 }
 
 // ListPendingMilestoneProposals is the workspace-wide queue behind the inbox
@@ -962,16 +989,16 @@ func (h *Handler) ListPendingMilestoneProposals(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	proposals, err := h.Queries.ListPendingMilestoneProposals(r.Context(), wsUUID)
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	proposals, err := h.Queries.ListPendingMilestoneProposals(r.Context(), db.ListPendingMilestoneProposalsParams{WorkspaceID: wsUUID, HiddenGoalIds: access.goals})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list proposals")
 		return
 	}
-	out := make([]map[string]any, len(proposals))
-	for i, p := range proposals {
-		out[i] = proposalToResponse(p)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"proposals": out, "total": len(out)})
+	h.writeVisibleProposals(w, r, wsUUID, proposals)
 }
 
 type DecideMilestoneProposalRequest struct {
@@ -994,6 +1021,28 @@ func (h *Handler) DecideMilestoneProposal(w http.ResponseWriter, r *http.Request
 	}
 	proposalID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "proposalId"), "proposal_id")
 	if !ok {
+		return
+	}
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	proposal, err := h.Queries.GetMilestoneProposalInWorkspace(r.Context(), db.GetMilestoneProposalInWorkspaceParams{ID: proposalID, WorkspaceID: wsUUID, HiddenGoalIds: access.goals})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 404, "proposal not found")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "failed to load proposal")
+		return
+	}
+	visible, err := h.proposalVisible(r, wsUUID, proposal)
+	if err != nil {
+		writeError(w, 500, "failed to resolve proposal access")
+		return
+	}
+	if !visible {
+		writeError(w, 404, "proposal not found")
 		return
 	}
 	var req DecideMilestoneProposalRequest

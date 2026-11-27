@@ -91,6 +91,19 @@ func validateWecomGuestRetry(ctx context.Context, q *db.Queries, task db.AgentTa
 }
 
 func validateWecomGuestTask(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) error {
+	if task.OriginatorSource.String != channelaccess.WecomGuestSource {
+		for _, source := range []pgtype.UUID{task.DelegatedFromTaskID, task.ParentTaskID, task.RetryOfTaskID} {
+			if source.Valid {
+				if err := requireMemberTaskSource(ctx, q, source); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return validateWecomGuestBinding(ctx, q, task)
+}
+
+func validateWecomGuestBinding(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) error {
 	marked := task.OriginatorSource.String == channelaccess.WecomGuestSource
 	if !task.ChatSessionID.Valid {
 		if marked {

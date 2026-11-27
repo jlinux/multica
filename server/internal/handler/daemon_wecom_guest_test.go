@@ -78,3 +78,27 @@ func TestGuestClaimFailureClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestWecomGuestCannotUseWorkspacePluginEndpoints(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database unavailable")
+	}
+	h := *testHandler
+	withPluginsV1Flag(t, &h, true)
+	runtimeID := dbfx.Runtime(t, "guest plugin runtime", testutil.Cols{"owner_id": testUserID})
+	agentID := dbfx.Agent(t, "guest plugin agent", runtimeID)
+	sessionID := dbfx.ChatSession(t, agentID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": sessionID, "originator_source": channelaccess.WecomGuestSource, "status": "running"})
+	for _, endpoint := range []struct {
+		name, method string
+		handler      http.HandlerFunc
+	}{
+		{"invoke", "POST", h.InvokeAgentPluginHook}, {"credential", "GET", h.ResolvePluginMCPCredential},
+	} {
+		t.Run(endpoint.name, func(t *testing.T) {
+			req := testutil.WithHeaders(testutil.JSONRequest(endpoint.method, "/", nil), "X-User-ID", testUserID, "X-Workspace-ID", testWorkspaceID)
+			req = testutil.WithURLParams(req, "id", taskID)
+			testutil.Call(t, endpoint.handler, req).Want(http.StatusForbidden)
+		})
+	}
+}

@@ -110,7 +110,11 @@ func (h *Handler) ListGoals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params := db.ListGoalsParams{WorkspaceID: wsUUID}
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	params := db.ListGoalsParams{HiddenGoalIds: access.goals, WorkspaceID: wsUUID}
 	if v := r.URL.Query().Get("level"); v != "" {
 		level, err := strconv.ParseInt(v, 10, 16)
 		if err != nil || !goalrules.ValidLevel(int16(level)) {
@@ -155,9 +159,9 @@ func (h *Handler) ListGoals(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]GoalResponse, len(goals))
 	for i, g := range goals {
-		resp[i] = goalToResponse(g)
+		resp[i] = access.response(g)
 	}
-	h.fillGoalChildCounts(r, wsUUID, goals, resp)
+	h.fillGoalChildCounts(r, wsUUID, access, goals, resp)
 
 	writeJSON(w, http.StatusOK, map[string]any{"goals": resp, "total": len(resp)})
 }
@@ -169,7 +173,7 @@ func (h *Handler) ListGoals(w http.ResponseWriter, r *http.Request) {
 // than one that 500s. The zero value reads as "no children", which is also
 // what the badge shows when the count is genuinely zero, so the degraded mode
 // is at worst a missing warning rather than a wrong one.
-func (h *Handler) fillGoalChildCounts(r *http.Request, wsUUID pgtype.UUID, goals []db.Goal, resp []GoalResponse) {
+func (h *Handler) fillGoalChildCounts(r *http.Request, wsUUID pgtype.UUID, access goalAccess, goals []db.Goal, resp []GoalResponse) {
 	parentIDs := make([]pgtype.UUID, 0, len(goals))
 	for _, g := range goals {
 		// Only the upper tiers can be aligned to, so only they can be short of
@@ -181,7 +185,7 @@ func (h *Handler) fillGoalChildCounts(r *http.Request, wsUUID pgtype.UUID, goals
 	if len(parentIDs) == 0 {
 		return
 	}
-	rows, err := h.Queries.CountGoalChildren(r.Context(), db.CountGoalChildrenParams{
+	rows, err := h.Queries.CountGoalChildren(r.Context(), db.CountGoalChildrenParams{HiddenGoalIds: access.goals,
 		WorkspaceID: wsUUID,
 		ParentIds:   parentIDs,
 	})
@@ -202,10 +206,14 @@ func (h *Handler) GetGoal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp := goalToResponse(g)
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	resp := access.response(g)
 
 	if goalrules.Level(g.Level) != goalrules.LevelCycle {
-		if rows, err := h.Queries.CountGoalChildren(r.Context(), db.CountGoalChildrenParams{
+		if rows, err := h.Queries.CountGoalChildren(r.Context(), db.CountGoalChildrenParams{HiddenGoalIds: access.goals,
 			WorkspaceID: wsUUID,
 			ParentIds:   []pgtype.UUID{g.ID},
 		}); err == nil && len(rows) > 0 {
@@ -237,6 +245,14 @@ func (h *Handler) loadGoal(w http.ResponseWriter, r *http.Request) (db.Goal, pgt
 		} else {
 			writeError(w, http.StatusInternalServerError, "failed to load goal")
 		}
+		return db.Goal{}, wsUUID, false
+	}
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return db.Goal{}, wsUUID, false
+	}
+	if !access.visible(g.ID) {
+		writeError(w, 404, "goal not found")
 		return db.Goal{}, wsUUID, false
 	}
 	return g, wsUUID, true
@@ -397,6 +413,14 @@ func (h *Handler) resolveGoalRef(w http.ResponseWriter, r *http.Request, wsUUID 
 		} else {
 			writeError(w, http.StatusInternalServerError, "failed to load "+field)
 		}
+		return db.Goal{}, false
+	}
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return db.Goal{}, false
+	}
+	if !access.visible(g.ID) {
+		writeError(w, 400, "goal reference not found")
 		return db.Goal{}, false
 	}
 	return g, true
@@ -604,6 +628,10 @@ func (h *Handler) UpdateGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
 	g, err := h.Queries.UpdateGoal(r.Context(), params)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -613,7 +641,7 @@ func (h *Handler) UpdateGoal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update goal")
 		return
 	}
-	resp := goalToResponse(g)
+	resp := access.response(g)
 	h.publishGoalChange(r, protocol.EventGoalUpdated, map[string]any{"goal": resp})
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -660,6 +688,12 @@ func (h *Handler) DeleteGoal(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+
+	// A child whose only project boundary is its parent would become public
+	// when the ordinary detach clears parent_goal_id.
+	if !preserveChildGoalAccess(w, r, tx, wsUUID, g.ID) {
+		return
+	}
 
 	if err := qtx.DetachGoalChildren(r.Context(), db.DetachGoalChildrenParams{
 		WorkspaceID:  wsUUID,
@@ -767,6 +801,9 @@ func (h *Handler) UnlinkGoalIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.requireIssueIDVisible(w, r, uuidToString(wsUUID), issueID, 404, "issue not found") {
+		return
+	}
 	if err := h.Queries.UnlinkGoalIssue(r.Context(), db.UnlinkGoalIssueParams{
 		GoalID: g.ID, IssueID: issueID, WorkspaceID: wsUUID,
 	}); err != nil {
@@ -800,7 +837,11 @@ func (h *Handler) ListGoalIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.Queries.ListGoalIssues(r.Context(), db.ListGoalIssuesParams{
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListGoalIssues(r.Context(), db.ListGoalIssuesParams{HiddenProjectIds: access.projects.IDs(),
 		GoalID: g.ID, WorkspaceID: wsUUID,
 	})
 	if err != nil {
@@ -835,7 +876,11 @@ func (h *Handler) ListGoalsForIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	goals, err := h.Queries.ListGoalsForIssue(r.Context(), db.ListGoalsForIssueParams{
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	goals, err := h.Queries.ListGoalsForIssue(r.Context(), db.ListGoalsForIssueParams{HiddenGoalIds: access.goals,
 		IssueID: issue.ID, WorkspaceID: wsUUID,
 	})
 	if err != nil {
@@ -844,7 +889,7 @@ func (h *Handler) ListGoalsForIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]GoalResponse, len(goals))
 	for i, g := range goals {
-		resp[i] = goalToResponse(g)
+		resp[i] = access.response(g)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"goals": resp, "total": len(resp)})
 }
@@ -890,6 +935,9 @@ func (h *Handler) resolveProjectRef(w http.ResponseWriter, r *http.Request, wsUU
 		}
 		return pgtype.UUID{}, false
 	}
+	if !h.requireProjectVisible(w, r, uuidToString(wsUUID), id, 400, "project_id does not name a project in this workspace") {
+		return pgtype.UUID{}, false
+	}
 	return id, true
 }
 
@@ -932,7 +980,11 @@ func (h *Handler) GetGoalMetrics(w http.ResponseWriter, r *http.Request) {
 		cycle = pgtype.Text{String: v, Valid: true}
 	}
 
-	row, err := h.Queries.GetWorkspaceGoalMetrics(r.Context(), db.GetWorkspaceGoalMetricsParams{
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	row, err := h.Queries.GetWorkspaceGoalMetrics(r.Context(), db.GetWorkspaceGoalMetricsParams{HiddenGoalIds: access.goals,
 		WorkspaceID: wsUUID,
 		Cycle:       cycle,
 		Today:       pgtype.Date{Time: time.Now().UTC(), Valid: true},
@@ -1005,7 +1057,11 @@ func (h *Handler) GetGoalUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := h.Queries.GetGoalUsageSummary(r.Context(), db.GetGoalUsageSummaryParams{
+	access, ok := h.goalAccess(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	summary, err := h.Queries.GetGoalUsageSummary(r.Context(), db.GetGoalUsageSummaryParams{HiddenProjectIds: access.projects.IDs(), HiddenGoalIds: access.goals,
 		ID: g.ID, WorkspaceID: wsUUID,
 	})
 	if err != nil {
@@ -1029,7 +1085,7 @@ func (h *Handler) GetGoalUsage(w http.ResponseWriter, r *http.Request) {
 
 	// The breakdown is best-effort: it refines a number the caller already
 	// has, and losing it should not cost them the total.
-	if rows, err := h.Queries.ListGoalUsageByProvider(r.Context(), db.ListGoalUsageByProviderParams{
+	if rows, err := h.Queries.ListGoalUsageByProvider(r.Context(), db.ListGoalUsageByProviderParams{HiddenProjectIds: access.projects.IDs(), HiddenGoalIds: access.goals,
 		ID: g.ID, WorkspaceID: wsUUID,
 	}); err == nil {
 		for _, row := range rows {

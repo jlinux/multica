@@ -49,6 +49,7 @@ func TestValidateWecomActor(t *testing.T) {
 		name  string
 		actor actorFake
 	}{
+		{"workspace guest", actorFake{agent: f.agent, member: db.Member{Role: "guest"}}},
 		{"removed member", actorFake{agent: f.agent, memberErr: pgx.ErrNoRows}},
 		{"different owner", actorFake{agent: wrongOwner, member: db.Member{Role: "admin"}}},
 		{"different workspace", actorFake{agent: wrongWorkspace, member: f.member}},

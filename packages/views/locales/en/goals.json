@@ -96,7 +96,7 @@
     "reschedule_reason": "Why",
     "reschedule_reason_placeholder": "Kept on the record; never used to assign blame",
     "reschedule_submit": "Move it",
-    "saving": "Saving…",
+    "saving": "Saving...",
     "tier": "Tier",
     "title": "Title",
     "title_placeholder": "What does this deliver?",
@@ -135,7 +135,7 @@
   },
   "proposal": {
     "accept": "Accept",
-    "accepting": "Accepting…",
+    "accepting": "Accepting...",
     "conflict": "Someone else already decided this one",
     "decided_accepted": "Accepted",
     "decided_rejected": "Rejected",

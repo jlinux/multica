@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -71,14 +72,20 @@ func TestRowFingerprintWecomPreservesConnectionChanges(t *testing.T) {
 	}
 }
 
-func TestRowFingerprintPreservesRawHashOutsideWecomObjects(t *testing.T) {
+func TestRowFingerprintPreservesRawHashOutsideNormalizedObjects(t *testing.T) {
 	for _, typ := range []string{"feishu", "slack", "unknown", "wecom"} {
 		for _, config := range []string{`{"guest_access":true}`, `{"guest_access":false}`, ` {"guest_access":true} `, `{"bot_id":`, `{"app_id":`, `{"bot_id":"bot"} trailing`, `null`, `[]`, `"config"`, ``} {
 			if typ == "wecom" && json.Valid([]byte(config)) && bytes.HasPrefix(bytes.TrimSpace([]byte(config)), []byte("{")) {
 				continue
 			}
 			t.Run(typ+"/"+config, func(t *testing.T) {
-				hash := sha256.Sum256([]byte(typ + "\x00" + config))
+				expectedConfig := config
+				if typ == channelTypeFeishu && json.Valid([]byte(config)) {
+					// Receipt metadata is excluded from canonical Feishu objects.
+					// guest_access is transport data outside WeCom and stays in the hash.
+					expectedConfig = strings.TrimSpace(config)
+				}
+				hash := sha256.Sum256([]byte(typ + "\x00" + expectedConfig))
 				if got := rowFingerprint(db.ChannelInstallation{ChannelType: typ, Config: []byte(config)}); got != hex.EncodeToString(hash[:]) {
 					t.Error("existing raw config hash changed")
 				}

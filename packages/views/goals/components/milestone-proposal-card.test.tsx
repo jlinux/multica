@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MilestoneProposal } from "@multica/core/goals";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -65,9 +66,11 @@ function renderCard(
   options?: { locale: "zh-Hans" },
 ) {
   renderWithI18n(
-    <NavigationProvider value={adapter()}>
-      <MilestoneProposalCard {...props} />
-    </NavigationProvider>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <NavigationProvider value={adapter()}>
+        <MilestoneProposalCard {...props} />
+      </NavigationProvider>
+    </QueryClientProvider>,
     options ?? {},
   );
 }

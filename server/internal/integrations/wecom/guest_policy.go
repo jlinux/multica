@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelaccess"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -73,11 +74,15 @@ func loadGuestPolicy(ctx context.Context, q *db.Queries, id, ws pgtype.UUID) (db
 	if row.Status != "active" || agent.ArchivedAt.Valid || agent.WorkspaceID != ws || !agent.OwnerID.Valid {
 		return row, p, agent, ErrInstallationNotFound
 	}
-	if _, err = q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: agent.OwnerID}); err != nil {
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: agent.OwnerID})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return row, p, agent, ErrInstallationNotFound
 		}
 		return row, p, agent, err
+	}
+	if projectaccess.IsGuestRole(member.Role) {
+		return row, p, agent, ErrInstallationNotFound
 	}
 	// An owner change invalidates an open form as well as existing delegation.
 	hash := sha256.Sum256([]byte(p.Version + ":" + agent.OwnerID.String()))

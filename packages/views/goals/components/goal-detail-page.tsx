@@ -25,6 +25,7 @@ import {
   type GoalIssue,
   type Milestone,
 } from "@multica/core/goals";
+import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useT } from "../../i18n";
@@ -220,7 +221,6 @@ export function GoalDetailPage({ goalId }: { goalId: string }) {
                     <IssueRow
                       key={issue.id}
                       issue={issue}
-                      href={paths.issueDetail(issue.id)}
                     />
                   ))}
                 </div>
@@ -601,7 +601,9 @@ const ISSUE_STATUS_DOT: Record<string, string> = {
   cancelled: "bg-faint-foreground",
 };
 
-function IssueRow({ issue, href }: { issue: GoalIssue; href: string }) {
+function IssueRow({ issue }: { issue: GoalIssue }) {
+  const paths = useWorkspacePaths();
+  const href = paths.issueDetail(useIssueRouteRef(useWorkspaceId(), issue.id));
   const { t } = useT("goals");
   return (
     <AppLink

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Bot, Check, X } from "lucide-react";
 import { useDecideMilestoneProposal, type MilestoneProposal } from "@multica/core/goals";
+import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { AppLink } from "../../navigation";
@@ -39,6 +40,7 @@ export function MilestoneProposalCard({
   const { t } = useT("goals");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
+  const sourceRef = useIssueRouteRef(useWorkspaceId(), proposal.source_issue_id ?? "");
   const decide = useDecideMilestoneProposal(wsId);
   const [note, setNote] = useState("");
 
@@ -100,7 +102,7 @@ export function MilestoneProposalCard({
         // own — its execution log is a section of the issue — so one link
         // reaches both.
         <AppLink
-          href={paths.issueDetail(proposal.source_issue_id)}
+          href={paths.issueDetail(sourceRef)}
           className="mt-1 inline-block text-micro text-brand hover:underline"
         >
           {proposal.source_task_id

@@ -14,15 +14,16 @@ import (
 const countGoalChildren = `-- name: CountGoalChildren :many
 SELECT parent_goal_id, COUNT(*) AS child_count
 FROM goal
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND NOT (id = ANY(COALESCE($2::uuid[], '{}'::uuid[])))
   AND deleted_at IS NULL
-  AND parent_goal_id = ANY($2::uuid[])
+  AND parent_goal_id = ANY($3::uuid[])
 GROUP BY parent_goal_id
 `
 
 type CountGoalChildrenParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	ParentIds   []pgtype.UUID `json:"parent_ids"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
+	ParentIds     []pgtype.UUID `json:"parent_ids"`
 }
 
 type CountGoalChildrenRow struct {
@@ -34,7 +35,7 @@ type CountGoalChildrenRow struct {
 // many live goals align to it. Returned as a batch because the panorama asks
 // about every upper-tier goal on screen at once.
 func (q *Queries) CountGoalChildren(ctx context.Context, arg CountGoalChildrenParams) ([]CountGoalChildrenRow, error) {
-	rows, err := q.db.Query(ctx, countGoalChildren, arg.WorkspaceID, arg.ParentIds)
+	rows, err := q.db.Query(ctx, countGoalChildren, arg.WorkspaceID, arg.HiddenGoalIds, arg.ParentIds)
 	if err != nil {
 		return nil, err
 	}
@@ -243,13 +244,14 @@ WITH RECURSIVE goal_tree AS (
     UNION
     SELECT child.id FROM goal child
     JOIN goal_tree parent ON child.parent_goal_id = parent.id
-    WHERE child.workspace_id = $2 AND child.deleted_at IS NULL
+    WHERE child.workspace_id = $2 AND NOT (child.id = ANY(COALESCE($3::uuid[], '{}'::uuid[]))) AND child.deleted_at IS NULL
 ),
 tree_issues AS (
     SELECT DISTINCT gi.issue_id
     FROM goal_issue gi
     JOIN goal_tree gt ON gt.id = gi.goal_id
-    WHERE gi.workspace_id = $2
+    JOIN issue i ON i.id = gi.issue_id AND i.workspace_id = gi.workspace_id
+    WHERE gi.workspace_id = $2 AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE($4::uuid[], '{}'::uuid[])))
 )
 SELECT
     COALESCE(SUM(tu.input_tokens), 0)::bigint AS total_input_tokens,
@@ -268,8 +270,10 @@ JOIN tree_issues ti ON ti.issue_id = atq.issue_id
 `
 
 type GetGoalUsageSummaryParams struct {
-	ID          pgtype.UUID `json:"id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID               pgtype.UUID   `json:"id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds    []pgtype.UUID `json:"hidden_goal_ids"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
 type GetGoalUsageSummaryRow struct {
@@ -304,7 +308,12 @@ type GetGoalUsageSummaryRow struct {
 // silently folded in as zero: a goal whose spend is unknown must not render as
 // a goal that was cheap.
 func (q *Queries) GetGoalUsageSummary(ctx context.Context, arg GetGoalUsageSummaryParams) (GetGoalUsageSummaryRow, error) {
-	row := q.db.QueryRow(ctx, getGoalUsageSummary, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRow(ctx, getGoalUsageSummary,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.HiddenGoalIds,
+		arg.HiddenProjectIds,
+	)
 	var i GetGoalUsageSummaryRow
 	err := row.Scan(
 		&i.TotalInputTokens,
@@ -324,10 +333,10 @@ func (q *Queries) GetGoalUsageSummary(ctx context.Context, arg GetGoalUsageSumma
 const getWorkspaceGoalMetrics = `-- name: GetWorkspaceGoalMetrics :one
 WITH scoped_goals AS (
     SELECT g.id, g.workspace_id, g.level, g.title, g.description, g.parent_goal_id, g.orphan_reason, g.prev_goal_id, g.project_id, g.kind, g.status, g.owner_type, g.owner_id, g.cycle, g.due_date, g.is_retro, g.position, g.created_by_type, g.created_by_id, g.created_at, g.updated_at, g.deleted_at FROM goal g
-    WHERE g.workspace_id = $1
+    WHERE g.workspace_id = $1 AND NOT (g.id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
       AND g.deleted_at IS NULL
       AND g.status <> 'archived'
-      AND ($3::text IS NULL OR g.cycle = $3)
+      AND ($4::text IS NULL OR g.cycle = $4)
 ),
 scoped_milestones AS (
     SELECT m.id, m.workspace_id, m.goal_id, m.type, m.n, m.title, m.value_statement, m.original_planned_date, m.planned_date, m.actual_date, m.status, m.is_delayed, m.adoption_check, m.adoption_config, m.verifier_type, m.verifier_id, m.verifier_label, m.accepted_by_type, m.accepted_by_id, m.accept_note, m.accepted_at, m.is_retro, m.created_by_type, m.created_by_id, m.created_at, m.updated_at, m.deleted_at FROM milestone m
@@ -367,9 +376,10 @@ SELECT
 `
 
 type GetWorkspaceGoalMetricsParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	Today       pgtype.Date `json:"today"`
-	Cycle       pgtype.Text `json:"cycle"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	Today         pgtype.Date   `json:"today"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
+	Cycle         pgtype.Text   `json:"cycle"`
 }
 
 type GetWorkspaceGoalMetricsRow struct {
@@ -397,7 +407,12 @@ type GetWorkspaceGoalMetricsRow struct {
 //
 // Everything is counted over the whole workspace and, optionally, one cycle.
 func (q *Queries) GetWorkspaceGoalMetrics(ctx context.Context, arg GetWorkspaceGoalMetricsParams) (GetWorkspaceGoalMetricsRow, error) {
-	row := q.db.QueryRow(ctx, getWorkspaceGoalMetrics, arg.WorkspaceID, arg.Today, arg.Cycle)
+	row := q.db.QueryRow(ctx, getWorkspaceGoalMetrics,
+		arg.WorkspaceID,
+		arg.Today,
+		arg.HiddenGoalIds,
+		arg.Cycle,
+	)
 	var i GetWorkspaceGoalMetricsRow
 	err := row.Scan(
 		&i.GoalCount,
@@ -502,13 +517,14 @@ SELECT i.id, i.number, i.title, i.status, i.priority,
        i.assignee_type, i.assignee_id, gi.linked_at
 FROM goal_issue gi
 JOIN issue i ON i.id = gi.issue_id
-WHERE gi.goal_id = $1 AND gi.workspace_id = $2
+WHERE gi.goal_id = $1 AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE($3::uuid[], '{}'::uuid[]))) AND gi.workspace_id = $2
 ORDER BY gi.linked_at
 `
 
 type ListGoalIssuesParams struct {
-	GoalID      pgtype.UUID `json:"goal_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	GoalID           pgtype.UUID   `json:"goal_id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
 type ListGoalIssuesRow struct {
@@ -532,7 +548,7 @@ type ListGoalIssuesRow struct {
 // table still stores nothing about goals, and reversing the direction here
 // would not change that.
 func (q *Queries) ListGoalIssues(ctx context.Context, arg ListGoalIssuesParams) ([]ListGoalIssuesRow, error) {
-	rows, err := q.db.Query(ctx, listGoalIssues, arg.GoalID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, listGoalIssues, arg.GoalID, arg.WorkspaceID, arg.HiddenProjectIds)
 	if err != nil {
 		return nil, err
 	}
@@ -567,13 +583,14 @@ WITH RECURSIVE goal_tree AS (
     UNION
     SELECT child.id FROM goal child
     JOIN goal_tree parent ON child.parent_goal_id = parent.id
-    WHERE child.workspace_id = $2 AND child.deleted_at IS NULL
+    WHERE child.workspace_id = $2 AND NOT (child.id = ANY(COALESCE($3::uuid[], '{}'::uuid[]))) AND child.deleted_at IS NULL
 ),
 tree_issues AS (
     SELECT DISTINCT gi.issue_id
     FROM goal_issue gi
     JOIN goal_tree gt ON gt.id = gi.goal_id
-    WHERE gi.workspace_id = $2
+    JOIN issue i ON i.id = gi.issue_id AND i.workspace_id = gi.workspace_id
+    WHERE gi.workspace_id = $2 AND NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(COALESCE($4::uuid[], '{}'::uuid[])))
 )
 SELECT
     tu.provider,
@@ -589,8 +606,10 @@ ORDER BY cost_usd_ticks DESC, tokens DESC
 `
 
 type ListGoalUsageByProviderParams struct {
-	ID          pgtype.UUID `json:"id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID               pgtype.UUID   `json:"id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds    []pgtype.UUID `json:"hidden_goal_ids"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
 type ListGoalUsageByProviderRow struct {
@@ -608,7 +627,12 @@ type ListGoalUsageByProviderRow struct {
 // performance instrument this layer refuses to be, and the split is only
 // useful for the first question anyway.
 func (q *Queries) ListGoalUsageByProvider(ctx context.Context, arg ListGoalUsageByProviderParams) ([]ListGoalUsageByProviderRow, error) {
-	rows, err := q.db.Query(ctx, listGoalUsageByProvider, arg.ID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, listGoalUsageByProvider,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.HiddenGoalIds,
+		arg.HiddenProjectIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -635,27 +659,28 @@ func (q *Queries) ListGoalUsageByProvider(ctx context.Context, arg ListGoalUsage
 
 const listGoals = `-- name: ListGoals :many
 SELECT id, workspace_id, level, title, description, parent_goal_id, orphan_reason, prev_goal_id, project_id, kind, status, owner_type, owner_id, cycle, due_date, is_retro, position, created_by_type, created_by_id, created_at, updated_at, deleted_at FROM goal
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND NOT (id = ANY(COALESCE($2::uuid[], '{}'::uuid[])))
   AND deleted_at IS NULL
-  AND ($2::smallint IS NULL OR level = $2)
-  AND ($3::text IS NULL OR status = $3)
-  AND ($4::uuid IS NULL OR project_id = $4)
-  AND ($5::uuid IS NULL OR owner_id = $5)
-  AND ($6::uuid IS NULL OR parent_goal_id = $6)
+  AND ($3::smallint IS NULL OR level = $3)
+  AND ($4::text IS NULL OR status = $4)
+  AND ($5::uuid IS NULL OR project_id = $5)
+  AND ($6::uuid IS NULL OR owner_id = $6)
+  AND ($7::uuid IS NULL OR parent_goal_id = $7)
   -- 'true' restricts to unaligned goals, which the panorama shows in their own
   -- section; NULL leaves them in the main list alongside everything else.
-  AND ($7::bool IS NULL OR parent_goal_id IS NULL)
+  AND ($8::bool IS NULL OR parent_goal_id IS NULL)
 ORDER BY level, position, created_at
 `
 
 type ListGoalsParams struct {
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
-	Level        pgtype.Int2 `json:"level"`
-	Status       pgtype.Text `json:"status"`
-	ProjectID    pgtype.UUID `json:"project_id"`
-	OwnerID      pgtype.UUID `json:"owner_id"`
-	ParentGoalID pgtype.UUID `json:"parent_goal_id"`
-	OrphanOnly   pgtype.Bool `json:"orphan_only"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
+	Level         pgtype.Int2   `json:"level"`
+	Status        pgtype.Text   `json:"status"`
+	ProjectID     pgtype.UUID   `json:"project_id"`
+	OwnerID       pgtype.UUID   `json:"owner_id"`
+	ParentGoalID  pgtype.UUID   `json:"parent_goal_id"`
+	OrphanOnly    pgtype.Bool   `json:"orphan_only"`
 }
 
 // The panorama's read. Every filter is optional so one query serves the
@@ -664,6 +689,7 @@ type ListGoalsParams struct {
 func (q *Queries) ListGoals(ctx context.Context, arg ListGoalsParams) ([]Goal, error) {
 	rows, err := q.db.Query(ctx, listGoals,
 		arg.WorkspaceID,
+		arg.HiddenGoalIds,
 		arg.Level,
 		arg.Status,
 		arg.ProjectID,
@@ -768,18 +794,19 @@ func (q *Queries) ListGoalsByIDs(ctx context.Context, arg ListGoalsByIDsParams) 
 const listGoalsForIssue = `-- name: ListGoalsForIssue :many
 SELECT g.id, g.workspace_id, g.level, g.title, g.description, g.parent_goal_id, g.orphan_reason, g.prev_goal_id, g.project_id, g.kind, g.status, g.owner_type, g.owner_id, g.cycle, g.due_date, g.is_retro, g.position, g.created_by_type, g.created_by_id, g.created_at, g.updated_at, g.deleted_at FROM goal g
 JOIN goal_issue gi ON gi.goal_id = g.id
-WHERE gi.issue_id = $1 AND gi.workspace_id = $2 AND g.deleted_at IS NULL
+WHERE gi.issue_id = $1 AND NOT (g.id = ANY(COALESCE($3::uuid[], '{}'::uuid[]))) AND gi.workspace_id = $2 AND g.deleted_at IS NULL
 ORDER BY g.level, g.created_at
 `
 
 type ListGoalsForIssueParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	HiddenGoalIds []pgtype.UUID `json:"hidden_goal_ids"`
 }
 
 // "Which goals does this issue serve?", asked on every issue detail render.
 func (q *Queries) ListGoalsForIssue(ctx context.Context, arg ListGoalsForIssueParams) ([]Goal, error) {
-	rows, err := q.db.Query(ctx, listGoalsForIssue, arg.IssueID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, listGoalsForIssue, arg.IssueID, arg.WorkspaceID, arg.HiddenGoalIds)
 	if err != nil {
 		return nil, err
 	}
